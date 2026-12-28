@@ -14,6 +14,10 @@ import { endGroup, info, startGroup, withWorkflowCommandsStopped } from '../acti
  * The script runs with `-x` so each command appears in the log, and with `-e`
  * and `-o pipefail` so a failure stops the run rather than proceeding into
  * Terraform with a half-finished environment.
+ *
+ * Tracing prints each command with its values expanded, so a script that handles
+ * secrets should start with `set +x`. `::add-mask::` is no help there: workflow
+ * commands are suspended while the script runs, so the runner never acts on it.
  */
 
 export class PreRunError extends Error {}

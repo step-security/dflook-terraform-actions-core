@@ -11,16 +11,22 @@ jest.mock('@actions/tool-cache', () => ({ find, extractZip, cacheDir, downloadTo
 jest.mock('../src/terraform/platform', () => ({
   releasePlatform: () => 'linux',
   releaseArch: () => 'amd64',
-  executableName: () => 'terraform',
+  // Real, not stubbed: a fixed name here would hide OpenTofu resolving to the
+  // wrong executable.
+  executableName: jest.requireActual('../src/terraform/platform').executableName,
 }))
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { acquireTerraform } = require('../src/terraform/download')
+const { acquire, acquireTerraform } = require('../src/terraform/download')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { VerificationError } = require('../src/terraform/verify')
 
 const VERSION = { toString: () => '1.15.9', product: 'Terraform' } as never
 const ARCHIVE = 'terraform_1.15.9_linux_amd64.zip'
+
+const TOFU_VERSION = { toString: () => '1.10.6', product: 'OpenTofu' } as never
+const TOFU_ARCHIVE = 'tofu_1.10.6_linux_amd64.zip'
+const EXE = process.platform === 'win32' ? '.exe' : ''
 
 let served: Record<string, { body: Buffer | string; ok?: boolean; status?: number }> = {}
 
@@ -104,5 +110,37 @@ describe('acquiring a release', () => {
 
     await expect(acquireTerraform(VERSION)).resolves.toContain('terraform')
     expect(global.fetch).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * The OpenTofu archive contains `tofu`, not `terraform`. Returning the wrong name
+ * yields a path that does not exist, which only surfaces when the tool is run.
+ */
+describe('the executable each product resolves to', () => {
+  it('is tofu for a downloaded OpenTofu', async () => {
+    const contents = 'genuine tofu archive'
+    const digest = createHash('sha256').update(contents).digest('hex')
+    served = {
+      SHA256SUMS: { body: `${digest}  ${TOFU_ARCHIVE}\n` },
+      [TOFU_ARCHIVE]: { body: Buffer.from(contents) },
+    }
+
+    await expect(acquire(TOFU_VERSION)).resolves.toBe(join('/cached', `tofu${EXE}`))
+  })
+
+  it('is tofu for a cached OpenTofu', async () => {
+    find.mockReturnValue('/tools/opentofu')
+    await expect(acquire(TOFU_VERSION)).resolves.toBe(join('/tools/opentofu', `tofu${EXE}`))
+  })
+
+  it('is terraform for a downloaded Terraform', async () => {
+    serveGenuineRelease()
+    await expect(acquire(VERSION)).resolves.toBe(join('/cached', `terraform${EXE}`))
+  })
+
+  it('is terraform for a cached Terraform', async () => {
+    find.mockReturnValue('/tools/terraform')
+    await expect(acquire(VERSION)).resolves.toBe(join('/tools/terraform', `terraform${EXE}`))
   })
 })
